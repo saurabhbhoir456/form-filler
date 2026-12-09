@@ -172,6 +172,59 @@ function toUiValue(field, value) {
   return v;
 }
 
+/* ---------- age calculated from date of birth ---------- */
+/* UI date values are yyyy-mm-dd (date picker). Returns completed years
+   as of today, or null for empty/invalid/out-of-range dates. */
+function ageFromDobUi(uiValue) {
+  const m = String(uiValue ?? "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const dob = new Date(y, mo - 1, d);
+  // Reject rolled-over invalid dates (e.g. 2000-02-31 -> 2000-03-02).
+  if (dob.getFullYear() !== y || dob.getMonth() !== mo - 1 || dob.getDate() !== d) return null;
+  const now = new Date();
+  let age = now.getFullYear() - y;
+  if (now.getMonth() < mo - 1 || (now.getMonth() === mo - 1 && now.getDate() < d)) age--;
+  return age >= 0 && age <= 150 ? age : null;
+}
+
+function setAgeFields(age) {
+  for (const name of SYNC_GROUPS.age || []) {
+    const input = inputOf(name);
+    if (!input) continue;
+    input.value = age == null ? "" : String(age);
+    refreshFieldState(input);
+    const field = fieldsByName.get(name);
+    if (field) showFieldError(input, validateField(field, input.value));
+  }
+}
+
+function syncAgeFromDob(uiValue) {
+  setAgeFields(ageFromDobUi(uiValue));
+}
+
+/* Bulk loads (demo / JSON / draft): derive age only when no age was supplied,
+   so explicit ages in a loaded file are respected. */
+function deriveAgeIfMissing() {
+  const dobInput = (SYNC_GROUPS.dob || []).map((n) => inputOf(n)).find((i) => i && i.value);
+  if (!dobInput) return;
+  const anyAge = (SYNC_GROUPS.age || []).map((n) => inputOf(n)).some((i) => i && i.value.trim() !== "");
+  if (!anyAge) syncAgeFromDob(dobInput.value);
+}
+
+/* Show "Calculated age: N years" under every date-of-birth field. */
+function refreshAgeHints() {
+  for (const name of SYNC_GROUPS.dob || []) {
+    const input = inputOf(name);
+    if (!input) continue;
+    const hint = input.closest(".field")?.querySelector(".age-hint");
+    if (!hint) continue;
+    const age = ageFromDobUi(input.value);
+    hint.textContent = age == null ? "" : `Calculated age: ${age} year${age === 1 ? "" : "s"}`;
+    hint.hidden = age == null;
+  }
+}
+
 function toast(msg, isError = false) {
   const t = $("#toast");
   t.textContent = msg;
@@ -275,6 +328,13 @@ function buildField(field) {
     hint.className = "hint";
     hint.textContent = HINTS[field.name];
     wrap.appendChild(hint);
+  }
+
+  if (group === "dob") {
+    const ageHint = document.createElement("div");
+    ageHint.className = "hint age-hint";
+    ageHint.hidden = true;
+    wrap.appendChild(ageHint);
   }
 
   const err = document.createElement("div");
@@ -383,6 +443,8 @@ function applyValues(values) {
       const first = names.map((n) => inputOf(n)).find((i) => i && i.value !== "");
       if (first) setValueByName(first.dataset.field, first.value, { propagate: true });
     }
+    // Auto-calculate age from the date of birth (unless an age was supplied).
+    deriveAgeIfMissing();
   }
   updateProgress();
   saveDraft();
@@ -411,6 +473,7 @@ function updateProgress() {
   $("#actionHint").textContent = done === 0
     ? "Fill in the fields above, then download your completed PDF."
     : `${done} field${done === 1 ? "" : "s"} filled — you can download a partially filled PDF, or keep going.`;
+  refreshAgeHints();
 }
 
 function saveDraft() {
@@ -529,6 +592,8 @@ function bindEvents() {
         const of = fieldsByName.get(other);
         if (of) showFieldError(oi, validateField(of, oi.value));
       }
+      // Keep the age fields in step with the date of birth.
+      if (GROUP_OF[name] === "dob") syncAgeFromDob(input.value);
     }
     updateProgress();
     saveDraft();
@@ -541,6 +606,7 @@ function bindEvents() {
         const first = names.map((n) => inputOf(n)).find((i) => i && i.value !== "");
         if (first) setValueByName(first.dataset.field, first.value, { propagate: true });
       }
+      deriveAgeIfMissing();
       updateProgress(); saveDraft();
       toast("Repeated fields will stay in sync.");
     }

@@ -46,15 +46,7 @@ import sys
 import warnings
 from pathlib import Path
 
-import pymupdf
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
-from pypdf import PdfReader, PdfWriter
-from pypdf.generic import BooleanObject, NameObject
-
-from pdf_fill import PDF_PATH, fill_pdf_bytes
-
 BASE_DIR = Path(__file__).resolve().parent
-SCALE = 4  # render stamps at ~288 dpi equivalent (72pt * 4) for crisp printing
 
 
 def _preload_bundled_fribidi() -> None:
@@ -67,6 +59,11 @@ def _preload_bundled_fribidi() -> None:
     deployed stamps were pixel-identical to BASIC renders). Preloading the
     bundled copy (Debian libfribidi0 1.0.8, SONAME libfribidi.so.0, depends
     only on libc) with RTLD_GLOBAL makes Pillow's dlopen find it.
+
+    IMPORTANT: this must run BEFORE Pillow is imported. Pillow's C module
+    tries to load FriBiDi when it is first initialised and caches the
+    failure permanently for the process -- preloading afterwards (verified
+    with a diagnostic endpoint on the deployed host) has no effect.
     """
     if not sys.platform.startswith("linux"):
         return
@@ -81,6 +78,15 @@ def _preload_bundled_fribidi() -> None:
 
 
 _preload_bundled_fribidi()
+
+import pymupdf
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import BooleanObject, NameObject
+
+from pdf_fill import PDF_PATH, fill_pdf_bytes
+
+SCALE = 4  # render stamps at ~288 dpi equivalent (72pt * 4) for crisp printing
 
 FONT_CANDIDATES = [
     # Bundled font first: ships with the repo/deployment (incl. Vercel's

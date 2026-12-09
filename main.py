@@ -34,89 +34,32 @@ def health() -> dict:
 
 @app.get("/api/debug-env")
 def debug_env() -> dict:
-    """TEMPORARY diagnostic for the RAQM/FriBiDi issue on the deployment host."""
-    import ctypes
-    import os
+    """TEMPORARY diagnostic: test shaping via the app's real import path.
+
+    Importing make_marathi_demo first (as /api/fill does) runs its
+    preload-before-PIL-import fix. Shaped width for the conjunct word
+    at 44px should be ~150 (RAQM); unshaped BASIC is ~195.
+    """
     import platform
     import sys
 
-    base = Path(__file__).resolve().parent
-    info: dict = {
-        "machine": platform.machine(),
-        "python": sys.version.split()[0],
-        "base_dir": str(base),
-        "native_exists": (base / "native" / "libfribidi.so.0").exists(),
-    }
-
-    def trial(label: str) -> None:
-        try:
-            from PIL import ImageFont
-
-            f_raqm = ImageFont.truetype(
-                str(base / "fonts" / "NotoSansDevanagari-Regular.ttf"), 44,
-                layout_engine=ImageFont.Layout.RAQM,
-            )
-            f_basic = ImageFont.truetype(
-                str(base / "fonts" / "NotoSansDevanagari-Regular.ttf"), 44,
-                layout_engine=ImageFont.Layout.BASIC,
-            )
-            # RAQM-shaped width for a conjunct word is ~150px at 44px;
-            # BASIC (unshaped) is ~179px. Closer to 150 => shaping works.
-            info[label] = {
-                "raqm_len": round(f_raqm.getlength("विद्यार्थिनी"), 1),
-                "basic_len": round(f_basic.getlength("विद्यार्थिनी"), 1),
-            }
-        except Exception as exc:  # pragma: no cover
-            info[label] = f"FAIL {type(exc).__name__}: {exc}"
-
-    lib = base / "native" / "libfribidi.so.0"
-
-    # 1) bare-soname dlopen BEFORE any preload (what Pillow's shim does)
-    try:
-        ctypes.CDLL("libfribidi.so.0")
-        info["bare_dlopen_before"] = "ok"
-    except Exception as exc:
-        info["bare_dlopen_before"] = f"FAIL {exc}"
-
-    # 2) shaping trial BEFORE preload
-    trial("trial_before_preload")
-
-    # 3) preload by path
-    try:
-        ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
-        info["preload_by_path"] = "ok"
-    except Exception as exc:
-        info["preload_by_path"] = f"FAIL {type(exc).__name__}: {exc}"
-
-    # 4) bare-soname dlopen AFTER preload
-    try:
-        ctypes.CDLL("libfribidi.so.0")
-        info["bare_dlopen_after"] = "ok"
-    except Exception as exc:
-        info["bare_dlopen_after"] = f"FAIL {exc}"
-
-    # 5) shaping trial AFTER preload
-    trial("trial_after_preload")
-
-    # 6) via the app's own _font_at (importing make_marathi_demo runs its preload)
+    info: dict = {"machine": platform.machine(), "python": sys.version.split()[0]}
     try:
         import make_marathi_demo as mmd
 
-        f = mmd._font_at(mmd.find_font(None), 44)
-        info["via_app_font_at_len"] = round(f.getlength("विद्यार्थिनी"), 1)
-        from PIL import features
+        font = mmd._font_at(mmd.find_font(None), 44)
+        info["via_app_len"] = round(font.getlength("विद्यार्थिनी"), 1)
+        from PIL import ImageFont, features
 
+        basic = ImageFont.truetype(
+            str(mmd.find_font(None)), 44, layout_engine=ImageFont.Layout.BASIC
+        )
+        info["basic_len"] = round(basic.getlength("विद्यार्थिनी"), 1)
         info["raqm_feature"] = features.check("raqm")
     except Exception as exc:  # pragma: no cover
-        info["via_app_error"] = f"{type(exc).__name__}: {exc}"
-
-    try:
-        import PIL
-
-        info["pillow_version"] = PIL.__version__
-    except Exception:
-        pass
+        info["error"] = f"{type(exc).__name__}: {exc}"
     return info
+
 
 
 @app.get("/api/schema")
