@@ -28,8 +28,10 @@ Usage:
     python make_marathi_demo.py --keep-fields   # -> Demo_Marathi_Editable_Fields.pdf
 
 Requires: pip install pymupdf pillow  (plus the app's normal requirements)
-Font:     Windows Nirmala (C:\\Windows\\Fonts\\Nirmala.ttc) by default;
-          override with --font /path/to/font.ttf[.ttc]
+Font:     bundled Noto Sans Devanagari (fonts/NotoSansDevanagari-Regular.ttf,
+          OFL) by default -- ships with the deployment so it also works on
+          Linux/serverless runtimes with no system Devanagari font;
+          system Nirmala/Mangal are fallbacks. Override with --font <path>.
 """
 from __future__ import annotations
 
@@ -44,7 +46,7 @@ import warnings
 from pathlib import Path
 
 import pymupdf
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import BooleanObject, NameObject
 
@@ -54,6 +56,12 @@ BASE_DIR = Path(__file__).resolve().parent
 SCALE = 4  # render stamps at ~288 dpi equivalent (72pt * 4) for crisp printing
 
 FONT_CANDIDATES = [
+    # Bundled font first: ships with the repo/deployment (incl. Vercel's
+    # Linux runtime, which has no system Devanagari font) so local and
+    # deployed output are identical. Noto Sans Devanagari is OFL-licensed
+    # and covers Devanagari + Latin + digits.
+    BASE_DIR / "fonts" / "NotoSansDevanagari-Regular.ttf",
+    BASE_DIR / "fonts" / "Mangal.ttf",
     Path(r"C:\Windows\Fonts\Nirmala.ttc"),
     Path(r"C:\Windows\Fonts\NirmalaUI.ttf"),
     Path(r"C:\Windows\Fonts\mangal.ttf"),
@@ -67,12 +75,13 @@ def find_font(explicit: str | None) -> Path:
         p = Path(explicit)
         if p.exists():
             return p
-        raise SystemExit(f"Font not found: {p}")
+        raise FileNotFoundError(f"Font not found: {p}")
     for p in FONT_CANDIDATES:
         if p.exists():
             return p
-    raise SystemExit(
-        "No Devanagari font found. Install Noto Sans Devanagari or pass --font <path-to-ttf>."
+    raise FileNotFoundError(
+        "No Devanagari font found. Install Noto Sans Devanagari, place a "
+        "font in fonts/, or pass --font <path-to-ttf>."
     )
 
 
@@ -80,7 +89,15 @@ DEFAULT_FONT_SIZE_PT = 11.0
 
 
 def _font_at(font_path: Path, px: int):
-    return ImageFont.truetype(str(font_path), px, layout_engine=ImageFont.Layout.RAQM)
+    # RAQM (HarfBuzz shaping) is needed for correct conjuncts/matras. Some
+    # deployment wheels lack it -- fall back to BASIC instead of crashing,
+    # so the PDF still generates (shaping is less accurate, but readable).
+    if features.check("raqm"):
+        try:
+            return ImageFont.truetype(str(font_path), px, layout_engine=ImageFont.Layout.RAQM)
+        except Exception:
+            pass
+    return ImageFont.truetype(str(font_path), px)
 
 
 def _wrap(text: str, font, max_w: float) -> list[str]:
@@ -450,7 +467,11 @@ def main() -> int:
         print("error: input JSON must be an object of field names to values", file=sys.stderr)
         return 2
 
-    font_path = find_font(args.font)
+    try:
+        font_path = find_font(args.font)
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"Using font: {font_path}")
     pdf = build(values, font_path, args.font_size, keep_fields=args.keep_fields)
     output = args.output or str(BASE_DIR / (

@@ -89,6 +89,8 @@ async def fill(request: Request) -> Response:
             pdf_bytes = fill_pdf_bytes(values, flatten=flatten)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+    except SystemExit as exc:  # defensive: never let a helper kill the function
+        raise HTTPException(status_code=500, detail=f"Could not fill PDF: {exc}")
     except Exception as exc:  # pragma: no cover - defensive
         raise HTTPException(status_code=500, detail=f"Could not fill PDF: {exc}")
 
