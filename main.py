@@ -8,6 +8,7 @@ Then open http://127.0.0.1:8000
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -68,7 +69,24 @@ async def fill(request: Request) -> Response:
         )
 
     try:
-        pdf_bytes = fill_pdf_bytes(values, flatten=flatten)
+        # Devanagari (Marathi) values cannot be rendered by the template's
+        # Helvetica fields, so route those fills through the shaped-font
+        # stamping path in make_marathi_demo (Pillow + raqm + Nirmala Devanagari
+        # font). Plain Latin/English fills keep using the normal pypdf fill.
+        needs_devangari = any(
+            re.search(r"[\u0900-\u097F]", str(v)) for v in values.values()
+        )
+        if needs_devangari:
+            from make_marathi_demo import build as marathi_build, find_font
+
+            font_path = find_font(None)
+            pdf_bytes = marathi_build(
+                {k: str(v) for k, v in values.items() if str(v).strip()},
+                font_path,
+                keep_fields=not flatten,
+            )
+        else:
+            pdf_bytes = fill_pdf_bytes(values, flatten=flatten)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     except Exception as exc:  # pragma: no cover - defensive
