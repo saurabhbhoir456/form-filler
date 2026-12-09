@@ -349,6 +349,40 @@ function transliterateMrText(text) {
   return String(text || "").replace(/[A-Za-z]+/g, (w) => transliterateMrWord(w));
 }
 
+/* Candidate spellings for one typed word: the default transliteration plus
+   common Marathi variants users may intend (e.g. typed "pravin" defaults to
+   प्रविण, but प्रविण/प्रवीन/प्रवीण are offered too). */
+function mrCandidates(word) {
+  const base = transliterateMrWord(word);
+  const maps = {
+    nasalRetro: { "न": "ण" },
+    nasalDental: { "ण": "न" },
+    longVowels: { "ि": "ी", "ु": "ू" },
+    shortVowels: { "ी": "ि", "ू": "ु" },
+    retroflexStops: { "त": "ट", "द": "ड", "थ": "ठ", "ध": "ढ" },
+    dentalStops: { "ट": "त", "ड": "द", "ठ": "थ", "ढ": "ध" },
+    sibilants: { "स": "श", "श": "ष" },
+  };
+  const applyMap = (s, map) => [...s].map((c) => map[c] || c).join("");
+  const out = [], seen = new Set();
+  const add = (s) => { if (s && !seen.has(s)) { seen.add(s); out.push(s); } };
+  add(base);
+  add(applyMap(base, maps.nasalRetro));
+  add(applyMap(base, maps.longVowels));
+  add(applyMap(applyMap(base, maps.nasalRetro), maps.longVowels)); // e.g. pravin -> प्रवीण
+  add(applyMap(base, maps.retroflexStops));
+  add(applyMap(base, maps.sibilants));
+  for (const key of Object.keys(maps)) add(applyMap(base, maps[key]));
+  const keys = Object.keys(maps);
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      add(applyMap(applyMap(base, maps[keys[i]]), maps[keys[j]]));
+      if (out.length >= 8) return out;
+    }
+  }
+  return out.slice(0, 8);
+}
+
 function isMrEligibleField(field) {
   const kind = kindFor(field);
   return kind === "text" || kind === "textarea";
@@ -388,6 +422,96 @@ function propagateSyncGroup(input) {
     if (of) showFieldError(oi, validateField(of, oi.value));
   }
   if (GROUP_OF[name] === "dob") syncAgeFromDob(input.value);
+}
+
+/* ---------- Marathi typing suggestions popup ---------- */
+let mrSuggestEl = null;
+let mrSuggestInput = null;
+let mrSuggestCandidates = [];
+let mrSuggestIndex = 0;
+let mrDismissedWord = "";
+
+function hideMrSuggestions() {
+  if (mrSuggestEl) mrSuggestEl.hidden = true;
+  mrSuggestInput = null;
+  mrSuggestCandidates = [];
+}
+
+function ensureMrSuggestEl() {
+  if (mrSuggestEl) return mrSuggestEl;
+  const el = document.createElement("div");
+  el.className = "mr-suggest";
+  el.hidden = true;
+  document.body.appendChild(el);
+  mrSuggestEl = el;
+  return el;
+}
+
+function renderMrSuggestions() {
+  const el = ensureMrSuggestEl();
+  el.innerHTML = "";
+  const label = document.createElement("span");
+  label.className = "mr-suggest-label";
+  label.textContent = "मराठी suggestions — Tab/Enter निवडा, Esc बंद करा";
+  el.appendChild(label);
+  mrSuggestCandidates.forEach((cand, idx) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mr-suggest-item" + (idx === mrSuggestIndex ? " is-active" : "");
+    b.textContent = cand;
+    b.addEventListener("mousedown", (e) => { e.preventDefault(); acceptMrSuggestion(idx); });
+    b.addEventListener("mouseenter", () => {
+      mrSuggestIndex = idx;
+      el.querySelectorAll(".mr-suggest-item").forEach((n, i) =>
+        n.classList.toggle("is-active", i === idx));
+    });
+    el.appendChild(b);
+  });
+  el.hidden = false;
+  if (mrSuggestInput) {
+    const r = mrSuggestInput.getBoundingClientRect();
+    el.style.left = "0px";
+    el.style.top = "0px";
+    const w = el.offsetWidth || r.width;
+    const h = el.offsetHeight || 80;
+    el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    // Flip above the field when there is not enough room below it.
+    const below = r.bottom + 6;
+    el.style.top = `${below + h > window.innerHeight - 8 ? Math.max(8, r.top - h - 6) : below}px`;
+  }
+}
+
+function updateMrSuggestions(input) {
+  if (!$("#mrToggle").checked) { hideMrSuggestions(); return; }
+  const field = fieldsByName.get(input.dataset.field);
+  if (!field || !isMrEligibleField(field)) { hideMrSuggestions(); return; }
+  const cursor = input.selectionStart ?? input.value.length;
+  const m = input.value.slice(0, cursor).match(/[A-Za-z]+$/);
+  const word = m ? m[0] : "";
+  if (word.length < 3 || word === mrDismissedWord) { hideMrSuggestions(); return; }
+  const candidates = mrCandidates(word);
+  if (!candidates.length) { hideMrSuggestions(); return; }
+  mrSuggestInput = input;
+  mrSuggestCandidates = candidates;
+  mrSuggestIndex = 0;
+  renderMrSuggestions();
+}
+
+function acceptMrSuggestion(index = mrSuggestIndex) {
+  const input = mrSuggestInput;
+  const cand = mrSuggestCandidates[index];
+  if (!input || !cand) return;
+  const cursor = input.selectionStart ?? input.value.length;
+  const prefix = input.value.slice(0, cursor);
+  const m = prefix.match(/[A-Za-z]+$/);
+  if (!m) { hideMrSuggestions(); return; }
+  const word = m[0];
+  input.value = prefix.slice(0, prefix.length - word.length) + cand + input.value.slice(cursor);
+  const pos = prefix.length - word.length + cand.length;
+  try { input.setSelectionRange(pos, pos); } catch (_) { /* ignore */ }
+  hideMrSuggestions();
+  // Reuse the normal input pipeline (sync, validation, age, draft save).
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function toast(msg, isError = false) {
@@ -752,12 +876,14 @@ function bindEvents() {
     refreshFieldState(input);
     if (field) showFieldError(input, validateField(field, input.value));
     propagateSyncGroup(input);
+    updateMrSuggestions(input);
     updateProgress();
     saveDraft();
   });
 
   // On blur, convert any remaining Latin word (e.g. a single-word field).
   $("#formRoot").addEventListener("focusout", (e) => {
+    hideMrSuggestions();
     const input = e.target.closest("[data-field]");
     if (!input || !$("#mrToggle").checked) return;
     const field = fieldsByName.get(input.dataset.field);
@@ -773,10 +899,65 @@ function bindEvents() {
   });
 
   $("#mrToggle").addEventListener("change", () => {
-    toast($("#mrToggle").checked
+    const on = $("#mrToggle").checked;
+    // Keep the always-visible header button in sync with the sidebar toggle.
+    const btn = $("#mrToggleBtn");
+    if (btn) {
+      btn.textContent = on ? "Type Marathi: ON" : "Type Marathi: OFF";
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+    toast(on
       ? "Marathi typing on: type in English letters — words convert to Marathi as you type."
       : "Marathi transliteration off.");
   });
+
+  // Header button mirrors the sidebar toggle (always visible, even when
+  // the sidebar extends below the fold on shorter viewports).
+  const mrBtn = $("#mrToggleBtn");
+  if (mrBtn) {
+    mrBtn.addEventListener("click", () => {
+      const toggle = $("#mrToggle");
+      toggle.checked = !toggle.checked;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  // Suggestion popup keys: arrows move, Tab/Enter picks, Esc dismisses.
+  $("#formRoot").addEventListener("keydown", (e) => {
+    if (!mrSuggestEl || mrSuggestEl.hidden || e.target !== mrSuggestInput) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+      e.preventDefault();
+      mrSuggestIndex = (mrSuggestIndex + 1) % mrSuggestCandidates.length;
+      renderMrSuggestions();
+    } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      mrSuggestIndex = (mrSuggestIndex - 1 + mrSuggestCandidates.length) % mrSuggestCandidates.length;
+      renderMrSuggestions();
+    } else if (e.key === "Tab" || e.key === "Enter") {
+      e.preventDefault();
+      acceptMrSuggestion();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      const cursor = mrSuggestInput.selectionStart ?? 0;
+      const m = mrSuggestInput.value.slice(0, cursor).match(/[A-Za-z]+$/);
+      mrDismissedWord = m ? m[0] : "";
+      hideMrSuggestions();
+    }
+  });
+  // Keep the popup attached to its field while scrolling/resizing (e.g.
+  // smooth scroll-into-view when tabbing to a field further down the page).
+  const repositionMrSuggestions = () => {
+    if (mrSuggestEl && !mrSuggestEl.hidden && mrSuggestInput) renderMrSuggestions();
+  };
+  window.addEventListener("scroll", repositionMrSuggestions, { passive: true });
+  window.addEventListener("resize", repositionMrSuggestions);
+  window.addEventListener("mousedown", (e) => {
+    if (mrSuggestEl && !mrSuggestEl.hidden &&
+        !mrSuggestEl.contains(e.target) && e.target !== mrSuggestInput) {
+      hideMrSuggestions();
+    }
+  }, true);
 
   $("#syncToggle").addEventListener("change", () => {
     if ($("#syncToggle").checked) {
