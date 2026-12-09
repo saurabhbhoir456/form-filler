@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
+!native/libfribidi.so.0
 .Python
 build/
 develop-eggs/

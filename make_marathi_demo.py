@@ -36,6 +36,7 @@ Font:     bundled Noto Sans Devanagari (fonts/NotoSansDevanagari-Regular.ttf,
 from __future__ import annotations
 
 import argparse
+import ctypes
 import io
 import json
 import logging
@@ -54,6 +55,32 @@ from pdf_fill import PDF_PATH, fill_pdf_bytes
 
 BASE_DIR = Path(__file__).resolve().parent
 SCALE = 4  # render stamps at ~288 dpi equivalent (72pt * 4) for crisp printing
+
+
+def _preload_bundled_fribidi() -> None:
+    """Make Pillow's RAQM shaping work on Linux/serverless hosts.
+
+    Pillow's wheels vendor libraqm but load ``libfribidi.so.0`` dynamically
+    at runtime. On hosts without a system FriBiDi (e.g. Vercel),
+    ``features.check("raqm")`` is False and Pillow silently falls back to
+    BASIC layout, which breaks Devanagari conjuncts/matras (verified: the
+    deployed stamps were pixel-identical to BASIC renders). Preloading the
+    bundled copy (Debian libfribidi0 1.0.8, SONAME libfribidi.so.0, depends
+    only on libc) with RTLD_GLOBAL makes Pillow's dlopen find it.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    for cand in (BASE_DIR / "native" / "libfribidi.so.0",
+                 BASE_DIR / "fonts" / "libfribidi.so.0"):
+        if cand.exists():
+            try:
+                ctypes.CDLL(str(cand), mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                pass
+            break
+
+
+_preload_bundled_fribidi()
 
 FONT_CANDIDATES = [
     # Bundled font first: ships with the repo/deployment (incl. Vercel's
