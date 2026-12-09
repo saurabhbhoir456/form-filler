@@ -35,3 +35,7 @@ Thumbs.db
 # Env / secrets
 .env
 .env.local
+
+# Vercel CLI local state
+.vercel/
+.vercelignore
