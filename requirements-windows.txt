@@ -1,0 +1,4 @@
+# Extra deps only needed to BUILD the Windows exe/installer (not to run the web app).
+pyinstaller>=6.0
+pystray>=0.19
+pillow>=10.0

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Form Filler — Perfect_Editable_Form1_fixed.pdf</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✎</text></svg>" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">✎</div>
+      <div>
+        <h1>Form Filler</h1>
+        <p id="templateMeta">Loading template…</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-ghost" id="demoBtn" title="Fill the form with demo data so you can test the PDF output">Demo data</button>
+      <button type="button" class="btn btn-ghost" id="exportJsonBtn" title="Download everything you typed as a JSON file">Save JSON</button>
+      <label class="btn btn-ghost file-btn" title="Load a JSON file saved earlier">
+        Load JSON
+        <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
+      </label>
+      <button type="button" class="btn btn-ghost" id="clearBtn">Clear all</button>
+    </div>
+  </div>
+  <div class="progress-wrap" aria-hidden="true"><div class="progress-bar" id="progressBar"></div></div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Form pages">
+      <div class="sidebar-title">Pages</div>
+      <ul id="pageNav"></ul>
+    </nav>
+    <div class="sidebar-card">
+      <label class="switch-row">
+        <input type="checkbox" id="syncToggle" checked />
+        <span>Auto-fill repeated fields<br /><small>e.g. applicant name typed once fills it on every page</small></span>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" id="flattenToggle" />
+        <span>Flatten PDF on download<br /><small>bakes values in &amp; removes form fields (best for printing)</small></span>
+      </label>
+    </div>
+    <p class="sidebar-note">Your entries are saved automatically in this browser (draft). Use <strong>Save JSON</strong> to keep a backup file.</p>
+    <p class="sidebar-note">⚠️ Some boxes on the printed form are short single-line boxes — very long text can be clipped in the PDF. Use <strong>Preview filled PDF</strong> to check before printing.</p>
+  </aside>
+
+  <main class="main">
+    <div class="toolbar">
+      <input type="search" id="searchInput" placeholder="Search fields…  e.g. aadhaar, address, mobile" aria-label="Search fields" />
+      <span class="filled-count" id="filledCount" aria-live="polite">0 of 0 filled</span>
+    </div>
+
+    <div id="statusBox" class="status-box" role="status" aria-live="polite" hidden></div>
+    <div id="formRoot">
+      <p class="loading">Loading fields from schema.json…</p>
+    </div>
+  </main>
+</div>
+
+<footer class="actionbar">
+  <div class="actionbar-inner">
+    <span class="actionbar-hint" id="actionHint">Fill in the fields above, then download your completed PDF.</span>
+    <div class="actionbar-buttons">
+      <button type="button" class="btn btn-secondary" id="previewBtn">Preview filled PDF</button>
+      <button type="button" class="btn btn-primary" id="downloadBtn">⬇ Download filled PDF</button>
+    </div>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>
