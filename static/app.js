@@ -225,6 +225,171 @@ function refreshAgeHints() {
   }
 }
 
+/* ---------- Marathi transliteration (English letters -> Devanagari) ---------- */
+/* Rule-based phonetic converter (like Google Input Tools): consonant digraphs,
+   vowel matras, conjuncts via virama, anusvara for nasal+consonant, plus a
+   small dictionary for common proper nouns whose spelling is irregular
+   (e.g. "ahmedabad" -> अहमदाबाद). Digits and symbols pass through unchanged. */
+const MR_DICT = {
+  ahmedabad: "अहमदाबाद", maharashtra: "महाराष्ट्र", gujarat: "गुजरात",
+  mumbai: "मुंबई", pune: "पुणे", nagpur: "नागपूर", nashik: "नाशिक",
+  thane: "ठाणे", kolhapur: "कोल्हापूर", satara: "सातारा", solapur: "सोलापूर",
+  aurangabad: "औरंगाबाद", india: "इंडिया", bharat: "भारत",
+  asha: "आशा", ramesh: "रमेश", patel: "पटेल", deshmukh: "देशमुख",
+  kulkarni: "कुलकर्णी", joshi: "जोशी", sharma: "शर्मा", kumar: "कुमार",
+  january: "जानेवारी", february: "फेब्रुवारी", march: "मार्च", april: "एप्रिल",
+  may: "मे", june: "जून", july: "जुलै", august: "ऑगस्ट",
+  september: "सप्टेंबर", october: "ऑक्टोबर", november: "नोव्हेंबर", december: "डिसेंबर",
+  vidyarthini: "विद्यार्थिनी", vidyarthi: "विद्यार्थी",
+  shikshan: "शिक्षण", prashikshan: "प्रशिक्षण",
+  shala: "शाला", namaskar: "नमस्कार", pariksha: "परीक्षा",
+  paani: "पाणी", purna: "पूर्ण", dhanyavad: "धन्यवाद",
+  mg: "एम.जी.", cm: "सें.मी.",
+};
+
+function transliterateMrWord(rawWord) {
+  const word = String(rawWord || "").toLowerCase();
+  if (!word) return rawWord;
+  if (MR_DICT[word]) return MR_DICT[word];
+
+  const tokens = [];
+  const prev = () => tokens[tokens.length - 1] || null;
+  let i = 0;
+  while (i < word.length) {
+    const rest = word.slice(i);
+
+    // Vocalic "ri" (ऋ/ृ): at word start or right after a consonant.
+    if (rest.startsWith("ri") && (!prev() || prev().type === "C") && !/[aeiou]/.test(word[i + 2] || "")) {
+      tokens.push({ type: "V", ind: "ऋ", matra: "ृ", key: "ri" }); i += 2; continue;
+    }
+    if (rest.startsWith("ksh")) { tokens.push({ type: "C", dev: "क्ष" }); i += 3; continue; }
+    if (rest.startsWith("chh")) { tokens.push({ type: "C", dev: "छ" }); i += 3; continue; }
+    if (rest.startsWith("sh")) {
+      const p = prev();
+      const dev = p && p.type === "V" && ["ri", "i", "ee", "u", "oo", "uu"].includes(p.key) ? "ष" : "श";
+      tokens.push({ type: "C", dev }); i += 2; continue;
+    }
+
+    let matched = false;
+    for (const [dg, dev, nasal] of [
+      ["kh", "ख"], ["gh", "घ"], ["ch", "च"], ["jh", "झ"], ["th", "थ"], ["dh", "ध"],
+      ["ph", "फ"], ["bh", "भ"], ["ks", "क्ष"], ["gy", "ज्ञ"], ["ng", "ङ", true],
+    ]) {
+      if (rest.startsWith(dg)) { tokens.push({ type: "C", dev, nasal: !!nasal }); i += dg.length; matched = true; break; }
+    }
+    if (matched) continue;
+
+    for (const [dg, ind, matra, key] of [
+      ["aa", "आ", "ा", "aa"], ["ee", "ई", "ी", "ee"], ["oo", "ऊ", "ू", "oo"], ["uu", "ऊ", "ू", "uu"],
+      ["ai", "ऐ", "ै", "ai"], ["au", "औ", "ौ", "au"], ["ou", "औ", "ौ", "au"],
+      ["oa", "ओ", "ो", "o"], ["ea", "ए", "े", "e"],
+    ]) {
+      if (rest.startsWith(dg)) { tokens.push({ type: "V", ind, matra, key }); i += dg.length; matched = true; break; }
+    }
+    if (matched) continue;
+
+    const ch = word[i];
+    // "y" acting as a vowel after a consonant (happy -> हप्पी, city -> सिटी).
+    if (ch === "y" && prev()?.type === "C" &&
+        (i === word.length - 1 || /[bcdfghjklmnpqrstvwxz]/.test(word[i + 1] || ""))) {
+      tokens.push({ type: "V", ind: "इ", matra: "ी", key: "y" }); i++; continue;
+    }
+    const singleVowel = {
+      a: { ind: "अ", matra: "", key: "a" }, i: { ind: "इ", matra: "ि", key: "i" },
+      u: { ind: "उ", matra: "ु", key: "u" }, e: { ind: "ए", matra: "े", key: "e" },
+      o: { ind: "ओ", matra: "ो", key: "o" },
+    }[ch];
+    if (singleVowel) { tokens.push({ type: "V", ...singleVowel }); i++; continue; }
+
+    const cmap = {
+      k: "क", g: "ग", j: "ज", t: "ट", d: "ड", n: "न", p: "प", b: "ब", m: "म",
+      y: "य", r: "र", l: "ल", v: "व", w: "व", s: "स", h: "ह", f: "फ",
+      z: "झ़", q: "क", x: "क्स",
+    };
+    let dev = cmap[ch];
+    if (ch === "c") dev = /[eiy]/.test(word[i + 1] || "") ? "स" : "क";
+    // "n" becomes retroflex ण after र/ष/retroflex consonants (krishna -> कृष्ण).
+    if (ch === "n" && prev() &&
+        ((prev().type === "C" && ["र", "ष", "ट", "ठ", "ड", "ढ"].includes(prev().dev)) ||
+         (prev().type === "V" && prev().key === "ri"))) dev = "ण";
+    if (dev) { tokens.push({ type: "C", dev, nasal: dev === "न" || dev === "म" || dev === "ण" }); i++; continue; }
+    i++; // unknown character: skip
+  }
+
+  let out = "", pending = null;
+  for (let idx = 0; idx < tokens.length; idx++) {
+    const tok = tokens[idx];
+    // Nasal before a stop/sibilant becomes anusvara on the previous syllable
+    // (december -> डिसेंबर, sambandh -> संबंध). Before य/र/ल/व it forms a
+    // conjunct instead (dhanyavad -> धन्यवाद, not *धंयवड).
+    const nextTok = tokens[idx + 1];
+    if (tok.type === "C" && tok.nasal && pending === null && out !== "" &&
+        nextTok?.type === "C" &&
+        "कखगघचछजझटठडढतथदधपफबभशषसह".includes([...nextTok.dev][0])) {
+      out += "ं"; continue;
+    }
+    if (tok.type === "V") {
+      // Standalone single "a" after a consonant: inherent (no matra),
+      // except word-finally where it sounds long (asha -> आशा).
+      const matra = tok.key === "a"
+        ? (pending !== null && idx === tokens.length - 1 ? "ा" : "")
+        : tok.matra;
+      if (pending !== null) { out += pending + matra; pending = null; }
+      else out += tok.ind;
+    } else {
+      if (pending !== null) out += pending + "्"; // conjunct: add virama
+      pending = tok.dev;
+    }
+  }
+  if (pending !== null) out += pending;
+  return out || rawWord;
+}
+
+function transliterateMrText(text) {
+  return String(text || "").replace(/[A-Za-z]+/g, (w) => transliterateMrWord(w));
+}
+
+function isMrEligibleField(field) {
+  const kind = kindFor(field);
+  return kind === "text" || kind === "textarea";
+}
+
+/* Convert every completed Latin word (followed by space/punctuation). */
+function convertMrCompletedWords(input) {
+  const v = input.value;
+  if (!/[A-Za-z]/.test(v)) return;
+  const start = input.selectionStart, end = input.selectionEnd;
+  const newV = v.replace(/[A-Za-z]+(?=[\s,.;:!?-])/g, (w) => transliterateMrWord(w));
+  if (newV === v) return;
+  input.value = newV;
+  if (start != null && document.activeElement === input) {
+    const delta = newV.length - v.length;
+    try { input.setSelectionRange(start + delta, (end ?? start) + delta); } catch (_) { /* ignore */ }
+  }
+}
+
+/* Convert all Latin words (used when the field loses focus). */
+function convertMrAllWords(input) {
+  const newV = input.value.replace(/[A-Za-z]+/g, (w) => transliterateMrWord(w));
+  if (newV !== input.value) input.value = newV;
+}
+
+/* Push a field's value into its sync group (and DOB -> age derivation). */
+function propagateSyncGroup(input) {
+  const name = input.dataset.field;
+  if (!$("#syncToggle").checked || !GROUP_OF[name]) return;
+  for (const other of SYNC_GROUPS[GROUP_OF[name]]) {
+    if (other === name) continue;
+    const oi = inputOf(other);
+    if (!oi) continue;
+    oi.value = input.value;
+    refreshFieldState(oi);
+    const of = fieldsByName.get(other);
+    if (of) showFieldError(oi, validateField(of, oi.value));
+  }
+  if (GROUP_OF[name] === "dob") syncAgeFromDob(input.value);
+}
+
 function toast(msg, isError = false) {
   const t = $("#toast");
   t.textContent = msg;
@@ -579,24 +744,38 @@ function bindEvents() {
     const input = e.target.closest("[data-field]");
     if (!input) return;
     const name = input.dataset.field;
-    refreshFieldState(input);
     const field = fieldsByName.get(name);
-    if (field) showFieldError(input, validateField(field, input.value));
-    if ($("#syncToggle").checked && GROUP_OF[name]) {
-      for (const other of SYNC_GROUPS[GROUP_OF[name]]) {
-        if (other === name) continue;
-        const oi = inputOf(other);
-        if (!oi) continue;
-        oi.value = input.value;
-        refreshFieldState(oi);
-        const of = fieldsByName.get(other);
-        if (of) showFieldError(oi, validateField(of, oi.value));
-      }
-      // Keep the age fields in step with the date of birth.
-      if (GROUP_OF[name] === "dob") syncAgeFromDob(input.value);
+    // Marathi transliteration: convert completed words before syncing.
+    if ($("#mrToggle").checked && field && isMrEligibleField(field)) {
+      convertMrCompletedWords(input);
     }
+    refreshFieldState(input);
+    if (field) showFieldError(input, validateField(field, input.value));
+    propagateSyncGroup(input);
     updateProgress();
     saveDraft();
+  });
+
+  // On blur, convert any remaining Latin word (e.g. a single-word field).
+  $("#formRoot").addEventListener("focusout", (e) => {
+    const input = e.target.closest("[data-field]");
+    if (!input || !$("#mrToggle").checked) return;
+    const field = fieldsByName.get(input.dataset.field);
+    if (!field || !isMrEligibleField(field)) return;
+    const before = input.value;
+    convertMrAllWords(input);
+    if (input.value === before) return;
+    refreshFieldState(input);
+    showFieldError(input, validateField(field, input.value));
+    propagateSyncGroup(input);
+    updateProgress();
+    saveDraft();
+  });
+
+  $("#mrToggle").addEventListener("change", () => {
+    toast($("#mrToggle").checked
+      ? "Marathi typing on: type in English letters — words convert to Marathi as you type."
+      : "Marathi transliteration off.");
   });
 
   $("#syncToggle").addEventListener("change", () => {
