@@ -32,33 +32,6 @@ def health() -> dict:
     }
 
 
-@app.get("/api/debug-env")
-def debug_env() -> dict:
-    """TEMPORARY diagnostic: test shaping via the app's real import path.
-
-    Importing make_marathi_demo first (as /api/fill does) runs its
-    preload-before-PIL-import fix. Shaped width for the conjunct word
-    at 44px should be ~150 (RAQM); unshaped BASIC is ~195.
-    """
-    import platform
-    import sys
-
-    info: dict = {"machine": platform.machine(), "python": sys.version.split()[0]}
-    try:
-        import make_marathi_demo as mmd
-
-        font = mmd._font_at(mmd.find_font(None), 44)
-        info["via_app_len"] = round(font.getlength("विद्यार्थिनी"), 1)
-        from PIL import ImageFont, features
-
-        basic = ImageFont.truetype(
-            str(mmd.find_font(None)), 44, layout_engine=ImageFont.Layout.BASIC
-        )
-        info["basic_len"] = round(basic.getlength("विद्यार्थिनी"), 1)
-        info["raqm_feature"] = features.check("raqm")
-    except Exception as exc:  # pragma: no cover
-        info["error"] = f"{type(exc).__name__}: {exc}"
-    return info
 
 
 
