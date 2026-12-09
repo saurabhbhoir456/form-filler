@@ -32,6 +32,45 @@ def health() -> dict:
     }
 
 
+@app.get("/api/debug-env")
+def debug_env() -> dict:
+    """TEMPORARY diagnostic for the RAQM/FriBiDi issue on the deployment host."""
+    import ctypes
+    import os
+    import platform
+    import sys
+
+    base = Path(__file__).resolve().parent
+    info: dict = {
+        "machine": platform.machine(),
+        "platform": platform.platform(),
+        "python": sys.version.split()[0],
+        "base_dir": str(base),
+        "native_fribidi_exists": (base / "native" / "libfribidi.so.0").exists(),
+        "bundled_font_exists": (base / "fonts" / "NotoSansDevanagari-Regular.ttf").exists(),
+    }
+    try:
+        info["base_list"] = sorted(os.listdir(base))
+    except Exception as exc:  # pragma: no cover
+        info["list_error"] = str(exc)
+    lib = base / "native" / "libfribidi.so.0"
+    if lib.exists():
+        try:
+            ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
+            info["preload"] = "ok"
+        except Exception as exc:
+            info["preload"] = f"FAIL {type(exc).__name__}: {exc}"
+    try:
+        import PIL
+        from PIL import features
+
+        info["pillow_version"] = PIL.__version__
+        info["raqm"] = features.check("raqm")
+    except Exception as exc:  # pragma: no cover
+        info["pillow_error"] = str(exc)
+    return info
+
+
 @app.get("/api/schema")
 def get_schema() -> dict:
     """Schema for the UI, with page numbers corrected from the PDF itself."""
