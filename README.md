@@ -89,9 +89,11 @@ fields, font size, text/border colours, page alignment buttons, duplicate).
 **Print preview** (Output sidebar) bakes your edits and shows every page
 exactly as it will print before sending it to the printer — opening at
 the page you're currently viewing.
-**Changes flow back**: Download edited PDF (or the ← Form Filler link) in
-the editor saves your field values back to the Form Filler tab
-automatically — and if you moved/resized/added fields or reordered pages,
+**Changes flow back**: your field values are published back to the Form
+Filler tab continuously as you edit (via the autosaved session — no
+download needed), and Download edited PDF (or the ← Form Filler link)
+also saves the edited PDF itself — if you moved/resized/added fields or
+reordered pages,
 the edited PDF itself is loaded there as the template, so the next
 Download keeps your layout. It edits *any* PDF,
 not just the template — open one with **Open PDF**, drag & drop it

@@ -565,6 +565,7 @@ def main() -> int:
         assert "checkEditorHandoff" in r.text, "filler retains PDF Editor changes on return"
         r = client.get("/editor.js")
         assert "publishEditorHandoff" in r.text, "editor publishes changes back to the filler"
+        assert "publishEditorHandoff({})" in r.text, "autosave publishes values back without needing a download"
 
     for name, fn in [
         ("health", health_ok),

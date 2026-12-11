@@ -335,19 +335,18 @@
   }
   function saveSession() {
     if (!S.file || !S.docInfo) return;
-    try {
-      const req = indexedDB.open("formfiller", 1);
-      req.onupgradeneeded = () => req.result.createObjectStore("kv");
-      req.onsuccess = () => {
-        try {
-          req.result.transaction("kv", "readwrite").objectStore("kv").put({
-            file: S.file, fileName: S.fileName, docInfo: S.docInfo,
-            fromFiller: !!S.fromFiller,
-            state: JSON.parse(snapshotState()), ts: Date.now(),
-          }, "editorSession");
-        } catch (_) { /* ignore */ }
-      };
-    } catch (_) { /* ignore */ }
+    const record = {
+      file: S.file, fileName: S.fileName, docInfo: S.docInfo,
+      fromFiller: !!S.fromFiller,
+      state: JSON.parse(snapshotState()), ts: Date.now(),
+    };
+    void (async () => {
+      await idbPut("editorSession", record);
+      // Publish current values back to the Form Filler as you edit, so
+      // switching back retains them even without Download. The edited
+      // PDF blob (layout changes) is published on Download / ← Form Filler.
+      if (editorOriginFromFiller()) await publishEditorHandoff({});
+    })();
   }
   function idbLoadSession() {
     return new Promise((resolve) => {
@@ -406,6 +405,8 @@
     const hasLayoutChanges = Object.keys(S.fieldMoves || {}).length > 0
       || (S.newFields || []).length > 0
       || Object.keys(S.fieldStyles || {}).length > 0
+      || Object.keys(S.fieldRenames || {}).length > 0
+      || (S.fieldDeletes || []).length > 0
       || S.pages.some((p, i) => p.orig !== i || p.rotation);
     const payload = {
       values: { ...S.fieldsValues },
@@ -450,6 +451,10 @@
     $("#edSearchInput").value = "";
     updateSearchUI();
     $("#edFileMeta").textContent = `Opening ${S.fileName}…`;
+    // Hide the "No PDF open yet" card as soon as opening starts so it
+    // doesn't linger over the loading state.
+    $("#edEmpty").hidden = true;
+    setStatus("ok", `Opening ${S.fileName}…`);
     try {
       if (restored?.docInfo) {
         S.docInfo = restored.docInfo;
@@ -463,6 +468,8 @@
     } catch (err) {
       S.file = null;
       $("#edFileMeta").textContent = "No PDF open.";
+      const emptyEl = $("#edEmpty");
+      if (emptyEl) emptyEl.hidden = false;
       showError(err, `Could not open “${S.fileName}”`);
       return;
     }

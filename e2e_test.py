@@ -179,6 +179,20 @@ def main() -> int:
                     "edited PDF loaded as template (layout retained)"
                 )
 
+            def filler_retains_unsaved_edits():
+                # Edit a field in the editor WITHOUT downloading: the
+                # autosave publish must retain it in the Form Filler.
+                editor = holder["editor"]
+                editor.locator(
+                    '.ed-page-slot[data-idx="1"] .ed-field[data-field-key="p2_name"] .ed-field-input'
+                ).fill("Autosaved Name")
+                editor.wait_for_timeout(1800)  # value-commit + autosave publish debounce
+                filler.bring_to_front()
+                filler.wait_for_function(
+                    "() => document.querySelector('[data-field=\"p2_name\"]')?.value === 'Autosaved Name'",
+                    timeout=15_000,
+                )
+
             def textbox_undo_redo():
                 editor = holder["editor"]
                 editor.click('[data-tool="text"]')
@@ -295,6 +309,7 @@ def main() -> int:
                 ("PDF Editor opens with the filled PDF", editor_opens_filled),
                 ("editor edits field value, moves field, downloads baked PDF", editor_edit_move_download),
                 ("filler retains editor changes (values + layout)", filler_retains_changes),
+                ("filler retains unsaved editor edits (autosave handoff)", filler_retains_unsaved_edits),
                 ("textbox create + Ctrl+Z undo / Ctrl+Shift+Z redo", textbox_undo_redo),
                 ("continuous scroll is virtualized (window of pages)", continuous_virtualized),
                 ("print preview renders all pages, Esc closes", print_preview),
