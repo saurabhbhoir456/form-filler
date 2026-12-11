@@ -40,3 +40,6 @@ Thumbs.db
 # Vercel CLI local state
 .vercel/
 .vercelignore
+
+.vercel
+.env*
