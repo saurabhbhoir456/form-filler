@@ -3,3 +3,4 @@ uvicorn[standard]>=0.29
 pypdf>=4.0
 pymupdf
 pillow
+python-multipart>=0.0.9

@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PDF Editor — Form Filler</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>▦</text></svg>" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="standalone-editor">
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">▦</div>
+      <div>
+        <h1>PDF Editor</h1>
+        <p>Annotate, fill, search &amp; reorganize any PDF — processed locally</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-ghost" href="/" id="edBackToFiller" title="Save your changes and go back to the Form Filler (values and layout are retained there)">← Form Filler</a>
+    </div>
+  </div>
+</header>
+
+<main id="viewEditor" class="editor-view" aria-label="PDF Editor">
+  <div class="editor-grid" id="edGrid">
+    <aside class="editor-sidebar">
+      <div class="ed-collapse-row"><button type="button" class="btn btn-ghost btn-block" id="edCollapseLeftBtn" title="Collapse the options sidebar (reopen with the Options tab on the left edge)">⟨⟨ Hide options</button></div>
+      <section class="ed-card">
+        <div class="sidebar-title">File</div>
+        <div class="ed-side-stack">
+          <label class="btn btn-primary btn-block file-btn" title="Open a PDF from your device (processed locally, max 25 MB)">
+            Open PDF
+            <input type="file" id="edFileInput" accept=".pdf,application/pdf" hidden />
+          </label>
+          <button type="button" class="btn btn-secondary btn-block" id="edTemplateBtn" title="Open the Form Filler template PDF in the editor">Open template form</button>
+          <button type="button" class="btn btn-secondary btn-block" id="edLastFilledBtn" disabled title="Open the PDF last generated in the Form Filler tab">Open last filled PDF</button>
+          <label class="btn btn-ghost btn-block file-btn" title="Append all pages of another PDF to the currently open one">
+            Merge another PDF
+            <input type="file" id="edMergeInput" accept=".pdf,application/pdf" hidden />
+          </label>
+        </div>
+        <p class="ed-file-meta" id="edFileMeta">No PDF open — choose one, or drag &amp; drop a PDF anywhere in this page.</p>
+      </section>
+
+      <section class="ed-card">
+        <div class="sidebar-title">Editing tools</div>
+        <div class="ed-tools-grid" role="group" aria-label="Editing tools">
+          <button type="button" class="btn btn-ghost ed-tool is-on" data-tool="select" title="Select / move items on the page">Select / Move</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="text" title="Click on the page to add a text box (drag its grip to move)">Text box</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="draw" title="Draw freehand">Draw</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="highlight" title="Drag a rectangle to highlight it">Highlight</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="rect" title="Drag a rectangle outline">Rectangle</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="line" title="Drag to draw a straight line">Line</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="stamp" title="Click on the page to place a stamp">Stamp</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="redact" title="Drag a rectangle to permanently black out (redact) that area">Redact</button>
+          <button type="button" class="btn btn-ghost ed-tool" data-tool="erase" title="Click an item (text box, drawing, …) to delete it">Erase</button>
+        </div>
+        <div class="ed-side-row">
+          <label class="lbl" for="edColor">Colour</label>
+          <input type="color" id="edColor" value="#2f4bd7" title="Colour for new text, drawings and shapes" />
+          <label class="lbl" for="edFontSize">Font size</label>
+          <input type="number" class="ed-input ed-num" id="edFontSize" min="6" max="120" value="14" title="Font size for new text boxes and stamps" />
+        </div>
+        <div class="ed-side-row">
+          <label class="lbl" for="edStroke">Line width</label>
+          <input type="number" class="ed-input ed-num" id="edStroke" min="0.5" max="24" step="0.5" value="2" title="Line width for drawings and shapes" />
+        </div>
+        <label class="ed-side-label" for="edStampText">Stamp text</label>
+        <input type="text" class="ed-input ed-full" id="edStampText" value="APPROVED" maxlength="30" />
+      </section>
+
+      <section class="ed-card">
+        <div class="sidebar-title">Add form field</div>
+        <label class="ed-side-label" for="edNewFieldType">Field type</label>
+        <select class="ed-input ed-full" id="edNewFieldType">
+          <option value="text">Text (single line)</option>
+          <option value="multiline">Text (multi-line)</option>
+          <option value="checkbox">Checkbox</option>
+          <option value="choice">Dropdown</option>
+          <option value="radio">Radio group</option>
+        </select>
+        <label class="ed-side-label" for="edNewFieldName">Name for new field</label>
+        <input type="text" class="ed-input ed-full" id="edNewFieldName" placeholder="e.g. applicant_name (auto if empty)" maxlength="80" />
+        <div id="edNewFieldOptionsRow">
+          <label class="ed-side-label" for="edNewFieldOptions">Options (comma separated)</label>
+          <input type="text" class="ed-input ed-full" id="edNewFieldOptions" placeholder="Option 1, Option 2" />
+        </div>
+        <button type="button" class="btn btn-secondary btn-block" id="edAddFieldBtn" title="Add this field to the centre of the current page — then drag to move, drag its corner to resize">＋ Add field to current page</button>
+        <p class="sidebar-note">New fields appear with a violet border. Drag ⠿ to move, corner to resize, ✕ to delete. Rename the selected field in <strong>Field properties</strong> below (or double-click its ⠿ grip). Works for the PDF's own fields too.</p>
+      </section>
+
+      <section class="ed-card" id="edFieldPropsCard">
+        <div class="sidebar-title">Field properties</div>
+        <p class="sidebar-note" id="edPropEmpty">Click a form field (or its ⠿ grip) on the page to edit its name, font size, colours and alignment here.</p>
+        <div id="edPropBody" hidden>
+          <label class="ed-side-label" for="edPropName">Selected field's name</label>
+          <input type="text" class="ed-input ed-full" id="edPropName" maxlength="80" />
+          <p class="sidebar-note" id="edPropType"></p>
+          <div class="ed-side-row">
+            <label class="lbl" for="edPropFontSize">Font size</label>
+            <input type="number" class="ed-input ed-num" id="edPropFontSize" min="0" max="72" step="0.5" title="0 = auto (viewer decides)" />
+            <label class="lbl" for="edPropTextColor">Text</label>
+            <input type="color" id="edPropTextColor" value="#000000" title="Text colour" />
+            <label class="lbl" for="edPropBorderColor">Border</label>
+            <input type="color" id="edPropBorderColor" value="#000000" title="Border colour" />
+          </div>
+          <label class="switch-row ed-switch"><input type="checkbox" id="edPropUseBorder" checked /><span>Show border</span></label>
+          <div class="sidebar-title" style="margin-top:12px">Align to page</div>
+          <div class="ed-align-row">
+            <button type="button" class="btn btn-ghost" data-align="left" title="Align field's left edge to the page left edge">Left</button>
+            <button type="button" class="btn btn-ghost" data-align="center-x" title="Centre field horizontally on the page">Centre ↔</button>
+            <button type="button" class="btn btn-ghost" data-align="right" title="Align field's right edge to the page right edge">Right</button>
+            <button type="button" class="btn btn-ghost" data-align="top" title="Align field's top edge to the page top edge">Top</button>
+            <button type="button" class="btn btn-ghost" data-align="center-y" title="Centre field vertically on the page">Middle ↕</button>
+            <button type="button" class="btn btn-ghost" data-align="bottom" title="Align field's bottom edge to the page bottom edge">Bottom</button>
+          </div>
+          <div class="ed-side-row ed-side-sep">
+            <button type="button" class="btn btn-secondary" id="edPropDuplicateBtn" title="Add a copy of this field (as a new field) offset down-right">⧉ Duplicate field</button>
+            <button type="button" class="btn btn-ghost" id="edPropDeleteBtn" hidden title="Delete this added field">Delete field</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="ed-card">
+        <div class="sidebar-title">Search &amp; view</div>
+        <div class="ed-side-row">
+          <input type="search" class="ed-input" id="edSearchInput" placeholder="Search text in PDF…" aria-label="Search text in PDF" />
+          <button type="button" class="btn btn-secondary" id="edSearchBtn">Search</button>
+        </div>
+        <div class="ed-side-row">
+          <button type="button" class="btn btn-ghost" id="edSearchPrev" disabled title="Previous match">↑</button>
+          <button type="button" class="btn btn-ghost" id="edSearchNext" disabled title="Next match">↓</button>
+          <span class="ed-page-label" id="edSearchInfo"></span>
+          <button type="button" class="btn btn-ghost" id="edSearchClear" disabled>Clear</button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-block" id="edRedactAllBtn" disabled title="Black out every match permanently (applied when you download)">Redact all matches</button>
+        <div class="ed-side-row ed-side-sep">
+          <button type="button" class="btn btn-ghost ed-navbtn" id="edPrevPage" title="Previous page">← Prev</button>
+          <span id="edPageLabel" class="ed-page-label">No page</span>
+          <button type="button" class="btn btn-ghost ed-navbtn" id="edNextPage" title="Next page">Next →</button>
+        </div>
+        <div class="ed-side-row">
+          <button type="button" class="btn btn-ghost" id="edZoomOut" title="Zoom out">−</button>
+          <span id="edZoomLabel" class="ed-page-label">100%</span>
+          <button type="button" class="btn btn-ghost" id="edZoomIn" title="Zoom in">+</button>
+          <button type="button" class="btn btn-ghost" id="edZoomFit" title="Fit page width (key: 0)">Fit width</button>
+          <button type="button" class="btn btn-ghost" id="edZoomFitPage" title="Fit the whole page in the viewport (key: 9)">Fit page</button>
+        </div>
+        <label class="switch-row ed-switch"><input type="checkbox" id="edShowFields" checked /><span>Show form fields<br /><small>dashed = the PDF's fields (click &amp; type, drag ⠿ to move, corner to resize); violet = fields you added</small></span></label>
+        <button type="button" class="btn btn-ghost btn-block" id="edResetFieldsBtn" disabled title="Undo field moves/resizes — put every form field back at its original PDF position and size">Reset field positions</button>
+      </section>
+
+      <section class="ed-card">
+        <div class="sidebar-title">Output</div>
+        <label class="switch-row ed-switch"><input type="checkbox" id="edWatermarkOn" /><span>Watermark on save<br /><small>diagonal text on every page of the downloaded PDF</small></span></label>
+        <input type="text" class="ed-input ed-full" id="edWatermarkText" value="DRAFT" maxlength="40" aria-label="Watermark text" />
+        <div class="ed-side-row ed-side-sep">
+          <span class="ed-page-label" id="edAnnCount">0 edits</span>
+        </div>
+        <div class="ed-side-row">
+          <button type="button" class="btn btn-ghost" id="edDeleteAnnBtn" disabled title="Delete the selected item">Delete selected</button>
+          <button type="button" class="btn btn-ghost" id="edUndoBtn" title="Undo the last change (Ctrl+Z)">Undo</button>
+          <button type="button" class="btn btn-ghost" id="edRedoBtn" disabled title="Redo the last undone change (Ctrl+Shift+Z)">Redo</button>
+          <button type="button" class="btn btn-ghost" id="edClearBtn" title="Remove all edits (text, drawings, redactions)">Clear all edits</button>
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="edDownloadBtn" title="Bake all edits (annotations, field values, moves, sizes, new fields, page order) into a new PDF and download it">⬇ Download edited PDF</button>
+        <button type="button" class="btn btn-secondary btn-block" id="edPrintPreviewBtn" title="See exactly how the edited PDF will print, page by page, then print it">⎙ Print preview</button>
+        <button type="button" class="btn btn-secondary btn-block" id="edExtractBtn" title="Download a new PDF containing only the ticked pages (without edits)">⬇ Download ticked pages as PDF</button>
+        <p class="sidebar-note">Tick pages under their thumbnails to include them when extracting. Reordering, rotating, duplicating, deletions and field changes are applied when you download.</p>
+      </section>
+
+      <details class="ed-card ed-help">
+        <summary>How to use the PDF Editor</summary>
+        <ul>
+          <li><strong>Text box:</strong> pick the tool, click the page, type — drag the <strong>⠿ grip</strong> to move the box anywhere, drag its corner to resize.</li>
+          <li><strong>Draw / Highlight / Rectangle / Line:</strong> drag on the page. <strong>Select</strong> then drag items to reposition most of them.</li>
+          <li><strong>Redact:</strong> drag over text to black it out permanently in the downloaded file (the underlying text is removed).</li>
+          <li><strong>Form fields:</strong> dashed boxes from the PDF itself — click and fill them. Drag a field's <strong>⠿ grip</strong> to <strong>move</strong> it and its <strong>corner</strong> to <strong>resize</strong> it (moved/resized fields show an amber border; <strong>Reset field positions</strong> restores them).</li>
+          <li><strong>Add field:</strong> choose a type (text, multi-line, checkbox, dropdown or radio group), name it, and it lands on the current page — move/resize/fill it like any field; double-click its grip to rename, ✕ deletes it.</li>
+          <li><strong>Search:</strong> find text, jump between matches, or redact every match at once.</li>
+          <li><strong>Pages:</strong> drag thumbnails to reorder; rotate / duplicate / delete from the buttons under the thumbnails. <strong>Merge another PDF</strong> appends a second file.</li>
+          <li><strong>Browse:</strong> scroll to move through all pages continuously; the Pages highlight follows. Dragging near a page's centre/edges snaps items to guides.</li>
+          <li><strong>Shortcuts:</strong> V/T/D/H/R/L/S/E tools · Ctrl+Z / Ctrl+Shift+Z undo/redo · arrows nudge selection (Shift = ×10) or change page · +/− zoom · 0 fit width · 9 fit page · Delete removes selection · Esc clears selection.</li>
+          <li>Your editing session autosaves in this browser — reopening the editor offers to resume it.</li>
+          <li>Everything is processed on this server/device — your PDF is never uploaded anywhere else or stored.</li>
+        </ul>
+      </details>
+      <div class="ed-resize-handle" id="edLeftResize" title="Drag to resize the sidebar — double-click to reset"></div>
+    </aside>
+    <button type="button" class="ed-rail-btn ed-rail-left" id="edExpandLeftBtn" title="Show the options sidebar">Options ⟩⟩</button>
+
+    <div class="ed-main">
+      <div id="edRestoreBanner" class="ed-restore-banner" hidden>
+        <span id="edRestoreText">You have an unfinished editing session.</span>
+        <button type="button" class="btn btn-secondary" id="edRestoreResumeBtn">Resume session</button>
+        <button type="button" class="btn btn-ghost" id="edRestoreDiscardBtn">Discard</button>
+      </div>
+      <div id="edStatus" class="status-box" role="status" aria-live="polite" hidden></div>
+      <div id="edEmpty" class="ed-empty ed-card">
+        <div class="ed-empty-icon" aria-hidden="true">▦</div>
+        <h2>No PDF open yet</h2>
+        <p>Open any PDF to annotate it, fill and add form fields, search &amp; redact text, stamp it, and reorganize its pages — then download the edited result.</p>
+        <p class="ed-empty-actions">
+          <label class="btn btn-primary file-btn">Open PDF<input type="file" id="edFileInput2" accept=".pdf,application/pdf" hidden /></label>
+          <button type="button" class="btn btn-secondary" id="edTemplateBtn2">Open template form</button>
+        </p>
+        <p class="sidebar-note">Tip: you can also drag &amp; drop a PDF file anywhere in this page.</p>
+      </div>
+      <div id="edCanvasWrap" class="ed-canvas-wrap" hidden>
+        <div id="edPageScroller" class="ed-page-scroller">
+          <div id="edPagesCol" class="ed-pages-col"></div>
+        </div>
+        <div class="ed-canvas-toolbar" role="toolbar" aria-label="Canvas zoom">
+          <button type="button" id="edCanvasZoomOut" title="Zoom out (−)">−</button>
+          <button type="button" id="edCanvasZoomLabel" title="Reset zoom to fit width (0)">100%</button>
+          <button type="button" id="edCanvasZoomIn" title="Zoom in (+)">+</button>
+          <span class="ed-canvas-tool-sep" aria-hidden="true"></span>
+          <button type="button" id="edCanvasFitWidth" title="Fit width (0)">Fit</button>
+          <button type="button" id="edCanvasFitPage" title="Fit page (9)">Page</button>
+        </div>
+      </div>
+    </div>
+    <button type="button" class="ed-rail-btn ed-rail-right" id="edExpandRightBtn" title="Show the Pages sidebar">⟨⟨ Pages</button>
+    <aside class="editor-pagesbar" id="edRightSidebar" aria-label="Pages">
+      <div class="ed-collapse-row"><button type="button" class="btn btn-ghost btn-block" id="edCollapseRightBtn" title="Collapse the Pages sidebar (reopen with the Pages tab on the right edge)">Hide pages ⟩⟩</button></div>
+        <div class="ed-card">
+          <div class="sidebar-title">Pages — drag thumbnails to reorder</div>
+          <div id="edThumbs" class="ed-thumbs"><p class="loading">Open a PDF to see its pages here.</p></div>
+          <div class="ed-page-actions">
+            <button type="button" class="btn btn-ghost" id="edMoveLeftBtn" title="Move current page earlier">← Earlier</button>
+            <button type="button" class="btn btn-ghost" id="edMoveRightBtn" title="Move current page later">Later →</button>
+            <button type="button" class="btn btn-ghost" id="edRotateBtn" title="Rotate current page 90° clockwise in the output">⟳ Rotate</button>
+            <button type="button" class="btn btn-ghost" id="edDuplicateBtn" title="Duplicate current page">Duplicate</button>
+            <button type="button" class="btn btn-ghost" id="edDeletePageBtn" title="Remove current page from the output">Delete page</button>
+          </div>
+        </div>
+      <div class="ed-resize-handle ed-resize-left" id="edRightResize" title="Drag to resize the Pages sidebar — double-click to reset"></div>
+    </aside>
+  </div>
+</main>
+
+<div id="edPrintPreviewModal" class="ed-print-modal" hidden role="dialog" aria-modal="true" aria-label="Print preview">
+  <div class="ed-print-dialog">
+    <div class="ed-print-head">
+      <h2>Print preview — edited PDF</h2>
+      <button type="button" class="btn btn-ghost ed-print-close">✕ Close</button>
+    </div>
+    <div class="ed-print-body" id="edPrintPreviewPages"></div>
+    <div class="ed-print-foot">
+      <span class="sidebar-note">Exactly as it will print. Esc closes.</span>
+      <button type="button" class="btn btn-secondary ed-print-close">Close</button>
+      <button type="button" class="btn btn-primary" id="edPrintGoBtn">⎙ Print</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/editor.js"></script>
+</body>
+</html>

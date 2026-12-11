@@ -25,14 +25,32 @@
         Load JSON
         <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
       </label>
+      <label class="btn btn-ghost file-btn" title="Import values from a previously filled PDF (fields with matching names are filled in)">
+        Import PDF
+        <input type="file" id="importPdfInput" accept=".pdf,application/pdf" hidden />
+      </label>
       <button type="button" class="btn btn-ghost" id="clearBtn">Clear all</button>
     </div>
   </div>
-  <div class="progress-wrap" aria-hidden="true"><div class="progress-bar" id="progressBar"></div></div>
+  <nav class="app-tabs" aria-label="App sections">
+    <button type="button" class="app-tab is-on" id="tabFiller" aria-selected="true">✎ Form Filler</button>
+    <a class="app-tab" id="tabEditor" href="/editor.html" target="_blank" rel="noopener" title="Open the PDF Editor in a new tab — with data filled in, your filled PDF opens there ready to edit">▦ PDF Editor ↗</a>
+  </nav>
+  <div class="progress-wrap" id="progressWrap" aria-hidden="true"><div class="progress-bar" id="progressBar"></div></div>
 </header>
 
-<div class="layout">
+<div class="layout" id="viewFiller">
   <aside class="sidebar">
+    <div class="sidebar-card">
+      <div class="sidebar-title">Template</div>
+      <p class="sidebar-note" id="customTemplateInfo" hidden></p>
+      <label class="btn btn-secondary btn-block file-btn" title="Use any PDF with form fields as the template — the fill form below is built from its fields">
+        Use a different PDF template…
+        <input type="file" id="customTemplateInput" accept=".pdf,application/pdf" hidden />
+      </label>
+      <button type="button" class="btn btn-ghost btn-block" id="backToBuiltinBtn" hidden>← Back to built-in template</button>
+      <p class="sidebar-note">Any PDF with form fields works. Tip: build custom forms in the PDF Editor (Add field), then fill them here.</p>
+    </div>
     <nav aria-label="Form pages">
       <div class="sidebar-title">Pages</div>
       <ul id="pageNav"></ul>
@@ -52,6 +70,7 @@
       </label>
     </div>
     <p class="sidebar-note">Your entries are saved automatically in this browser (draft). Use <strong>Save JSON</strong> to keep a backup file.</p>
+    <p class="sidebar-note">✎ Filled the form? Click <strong>▦ PDF Editor ↗</strong> above and your filled PDF opens in the editor, ready to annotate, move fields, search &amp; redact.</p>
     <p class="sidebar-note">⚠️ Some boxes on the printed form are short single-line boxes — very long text can be clipped in the PDF. Use <strong>Preview filled PDF</strong> to check before printing.</p>
   </aside>
 
@@ -68,7 +87,7 @@
   </main>
 </div>
 
-<footer class="actionbar">
+<footer class="actionbar" id="fillerActionbar">
   <div class="actionbar-inner">
     <span class="actionbar-hint" id="actionHint">Fill in the fields above, then download your completed PDF.</span>
     <div class="actionbar-buttons">

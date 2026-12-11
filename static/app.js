@@ -123,6 +123,7 @@ const DEMO = {
 };
 
 let schema = null;
+let customTemplate = null; // {blob, name, fields, pageCount} when a user PDF is the template
 let fieldsByName = new Map(); // name -> field schema entry
 
 /* ---------- helpers ---------- */
@@ -766,6 +767,7 @@ function updateProgress() {
 }
 
 function saveDraft() {
+  if (customTemplate) return; // drafts belong to the built-in template form
   try {
     const uiValues = {};
     for (const field of schema.fields) {
@@ -802,7 +804,299 @@ function suggestedFilename(values) {
   return name ? `Filled_Form_${name}.pdf` : "Filled_Form.pdf";
 }
 
+/* Persist the last generated filled PDF where the standalone PDF Editor
+   page (another tab) can load it. Resolves when the write completes so
+   callers can navigate the editor tab only after the blob is stored. */
+function saveLastFilledToIdb(blob, name) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open("formfiller", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onerror = () => resolve();
+      req.onsuccess = () => {
+        try {
+          const tx = req.result.transaction("kv", "readwrite");
+          tx.objectStore("kv").put({ blob, name, ts: Date.now() }, "lastFilled");
+          tx.oncomplete = () => {
+            try { new BroadcastChannel("formfiller.lastfilled").postMessage("updated"); } catch (_) { /* ignore */ }
+            resolve();
+          };
+          tx.onerror = () => resolve();
+        } catch (_) { resolve(); }
+      };
+    } catch (_) { resolve(); /* IndexedDB unavailable: editor just won't offer it */ }
+  });
+}
+
+/* ---------- editor handoff: retain PDF Editor changes here ---------- */
+function idbGet(key) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open("formfiller", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        try {
+          const get = req.result.transaction("kv", "readonly").objectStore("kv").get(key);
+          get.onsuccess = () => resolve(get.result || null);
+          get.onerror = () => resolve(null);
+        } catch (_) { resolve(null); }
+      };
+    } catch (_) { resolve(null); }
+  });
+}
+
+/* Apply a name->value map to whichever form is showing (built-in or
+   custom template). Only meaningful values are applied (non-empty text,
+   checked checkboxes) so blank fields in the source never wipe entries. */
+function applyValuesToCurrentForm(valuesMap) {
+  let applied = 0;
+  if (customTemplate) {
+    for (const f of customTemplate.fields) {
+      if (!(f.name in (valuesMap || {}))) continue;
+      const v = valuesMap[f.name];
+      const meaningful = f.kind === "checkbox" ? !!v : String(v ?? "").trim() !== "";
+      if (!meaningful) continue;
+      const inp = inputOf(f.name);
+      if (!inp) continue;
+      if (f.kind === "checkbox") inp.checked = true;
+      else inp.value = isDateField(f) ? toUiValue(f, String(v)) : String(v);
+      refreshFieldState(inp);
+      showFieldError(inp, validateField(f, f.kind === "checkbox" ? "" : inp.value));
+      applied++;
+    }
+    updateProgress();
+  } else {
+    const meaningful = {};
+    for (const [k, v] of Object.entries(valuesMap || {})) {
+      if (v === true || String(v ?? "").trim() !== "") meaningful[k] = v;
+    }
+    applied = applyValues(meaningful);
+  }
+  return applied;
+}
+
+/* If the PDF Editor published changes (Download or ← Form Filler there),
+   retain them here: values are applied to the current form, and when the
+   editor made layout-level changes the edited PDF is loaded as a custom
+   template so its field positions/sizes/added fields/page order survive
+   the next Download. Applied once per publish (dedupe by timestamp). */
+async function checkEditorHandoff() {
+  const h = await idbGet("editorHandoff");
+  if (!h || !h.ts || !h.fromFiller) return;
+  let last = 0;
+  try { last = Number(localStorage.getItem("formfiller.lastEditorHandoffTs") || 0); } catch (_) { /* ignore */ }
+  if (h.ts <= last) return;
+  try { localStorage.setItem("formfiller.lastEditorHandoffTs", String(h.ts)); } catch (_) { /* ignore */ }
+  const applied = h.values ? applyValuesToCurrentForm(h.values) : 0;
+  if (h.hasLayoutChanges && h.editedBlob) {
+    await loadCustomTemplate(new File([h.editedBlob], h.editedName || "edited.pdf", { type: "application/pdf" }));
+    setStatus("ok", "Your PDF Editor changes (layout, added fields and values) are loaded here — Download filled PDF keeps them.");
+    return;
+  }
+  if (applied > 0) {
+    setStatus("ok", `Updated with ${applied} value(s) from your PDF Editor edits.`);
+  }
+}
+
+/* ---------- custom template mode (any PDF with form fields) ---------- */
+function requireBuiltinTemplate(what) {
+  if (!customTemplate) return false;
+  toast(`${what} works with the built-in template — click "Back to built-in template" in the sidebar first.`, true);
+  return true;
+}
+
+function normalizeCustomField(f) {
+  const nf = { ...f, required: false };
+  nf.type = f.kind === "checkbox" ? "checkbox" : f.kind;
+  if (f.kind === "checkbox") nf.value = !!f.value;
+  else if (isDateField(nf)) nf.value = toUiValue(nf, f.value);
+  else nf.value = f.value == null ? "" : String(f.value);
+  return nf;
+}
+
+function renderCustomForm() {
+  const root = $("#formRoot");
+  root.innerHTML = "";
+  const byPage = new Map();
+  for (const f of customTemplate.fields) {
+    if (!byPage.has(f.page)) byPage.set(f.page, []);
+    byPage.get(f.page).push(f);
+  }
+  const pages = [...byPage.keys()].sort((a, b) => a - b);
+  const nav = $("#pageNav");
+  if (nav) {
+    nav.innerHTML = "";
+    for (const p of pages) {
+      const li = document.createElement("li");
+
+      li.innerHTML = `<a href="#custom-page-${p}"><span>Page ${p + 1}</span><span class="nav-count" data-navcount="custom-${p}">0/${byPage.get(p).length}</span></a>`;
+      nav.appendChild(li);
+    }
+  }
+  for (const p of pages) {
+    const fields = byPage.get(p);
+    const section = document.createElement("section");
+    section.className = "page-section";
+    section.id = `custom-page-${p}`;
+    const h = document.createElement("h2");
+    h.innerHTML = `<span class="page-badge">PAGE ${p + 1}</span> Fields on this page`;
+    section.appendChild(h);
+    const sub = document.createElement("p");
+    sub.className = "page-sub";
+    sub.textContent = `${fields.length} field${fields.length === 1 ? "" : "s"} from ${customTemplate.name} — values are written into a copy of that PDF.`;
+    section.appendChild(sub);
+    const grid = document.createElement("div");
+    grid.className = "fields-grid";
+    for (const f of fields) {
+      const wrap = buildField(f);
+      if (f.kind === "checkbox" && f.value) {
+        const inp = wrap.querySelector("input[type='checkbox']");
+        if (inp) inp.checked = true;
+      }
+      grid.appendChild(wrap);
+    }
+    section.appendChild(grid);
+    root.appendChild(section);
+  }
+  const meta = $("#templateMeta");
+  if (meta) meta.textContent = `${customTemplate.name} · ${customTemplate.fields.length} fields · custom template`;
+  const info = $("#customTemplateInfo");
+  if (info) {
+    info.hidden = false;
+    info.textContent = `Custom template: ${customTemplate.name} (${customTemplate.fields.length} fields). Demo data / JSON / Clear apply to the built-in template.`;
+  }
+  const back = $("#backToBuiltinBtn");
+  if (back) back.hidden = false;
+}
+
+async function loadCustomTemplate(file) {
+  try {
+    setStatus("", "");
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const res = await fetch("/api/editor/inspect", { method: "POST", body: form });
+    if (!res.ok) {
+      let detail = `Server error (${res.status})`;
+      try { detail = (await res.json()).detail || detail; } catch (_) {}
+      throw new Error(detail);
+    }
+    const info = await res.json();
+    const fields = (info.fields || []).filter((f) => f.kind !== "button").map(normalizeCustomField);
+    if (!fields.length) {
+      throw new Error("This PDF has no fillable form fields. Add fields to it in the PDF Editor (Add form field), save it, then load that file here as a template.");
+    }
+    customTemplate = { blob: file, name: file.name, fields, pageCount: info.page_count };
+    renderCustomForm();
+    const search = $("#searchInput");
+    if (search) search.value = "";
+    updateProgress();
+    setStatus("ok", `Custom template "${file.name}" loaded: ${fields.length} field(s) on ${info.page_count} page(s). Fill them below, then Download filled PDF.`);
+    toast("Custom template loaded.");
+  } catch (err) {
+    setStatus("error", `Could not use that PDF as a template: ${err.message}`);
+    toast("Could not use that PDF as a template.", true);
+  }
+}
+
+function exitCustomTemplate() {
+  customTemplate = null;
+  const info = $("#customTemplateInfo");
+  if (info) info.hidden = true;
+  const back = $("#backToBuiltinBtn");
+  if (back) back.hidden = true;
+  renderForm();
+  loadDraft();
+  updateProgress();
+  setStatus("ok", "Back to the built-in template form.");
+}
+
+function collectCustomValues() {
+  const values = {};
+  for (const f of customTemplate?.fields || []) {
+    const inp = inputOf(f.name);
+    if (!inp) continue;
+    if (f.kind === "checkbox") {
+      if (inp.checked) values[f.name] = true;
+    } else {
+      const pdf = toPdfValue(f, inp.value);
+      if (pdf.trim() !== "") values[f.name] = pdf;
+    }
+  }
+  return values;
+}
+
+function validateCustomValues() {
+  const problems = [];
+  for (const f of customTemplate?.fields || []) {
+    const inp = inputOf(f.name);
+    if (!inp) continue;
+    const msg = validateField(f, f.kind === "checkbox" ? "" : inp.value);
+    showFieldError(inp, msg);
+    if (msg) problems.push(`${labelFor(f)} (${f.name}): ${msg}`);
+  }
+  return problems;
+}
+
+async function generateCustomPdf(mode) {
+  setStatus("", "");
+  const problems = validateCustomValues();
+  if (problems.length) {
+    setStatus("error", `Please fix ${problems.length} field${problems.length === 1 ? "" : "s"} before generating: ${problems.slice(0, 3).join(" ")}${problems.length > 3 ? " …" : ""}`);
+    toast("Please fix the highlighted fields first.", true);
+    return;
+  }
+  const values = collectCustomValues();
+  if (!Object.keys(values).length) {
+    setStatus("warn", "The custom form is empty — fill at least one field or the PDF will be unchanged.");
+    return;
+  }
+  let previewWin = null;
+  if (mode === "preview") {
+    previewWin = window.open("", "_blank");
+    if (previewWin) previewWin.document.write("<p style='font-family:sans-serif'>Generating filled PDF…</p>");
+  }
+  const btn = mode === "preview" ? $("#previewBtn") : $("#downloadBtn");
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = "Generating…";
+  try {
+    const form = new FormData();
+    form.append("file", customTemplate.blob, customTemplate.name);
+    form.append("operations", JSON.stringify({ fields: values }));
+    const res = await fetch("/api/editor/apply", { method: "POST", body: form });
+    if (!res.ok) {
+      let detail = `Server error (${res.status})`;
+      try { detail = (await res.json()).detail || detail; } catch (_) {}
+      throw new Error(detail);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const filename = `${customTemplate.name.replace(/\.pdf$/i, "")}_filled.pdf`;
+    window.__lastFilledPdfBlob = blob;
+    window.__lastFilledPdfName = filename;
+    window.dispatchEvent(new CustomEvent("filledpdfready"));
+    void saveLastFilledToIdb(blob, filename);
+    if (mode === "preview" && previewWin) {
+      previewWin.location.href = url;
+    } else {
+      const a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setStatus("ok", `Filled PDF ready: ${filename} (${Object.keys(values).length} fields filled). Tip: click ▦ PDF Editor above to annotate it.`);
+    toast("Filled PDF generated.");
+  } catch (err) {
+    if (previewWin) previewWin.close();
+    setStatus("error", `Could not generate the PDF: ${err.message}`);
+    toast("Could not generate the PDF.", true);
+  } finally {
+    btn.disabled = false; btn.textContent = original;
+  }
+}
+
 async function generatePdf(mode) {
+  if (customTemplate) return generateCustomPdf(mode);
   setStatus("", "");
   const problems = validateAll();
   if (problems.length) {
@@ -842,6 +1136,13 @@ async function generatePdf(mode) {
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const filename = suggestedFilename(values);
+    // Keep the generated PDF so the PDF Editor tab can open it directly.
+    window.__lastFilledPdfBlob = blob;
+    window.__lastFilledPdfName = filename;
+    window.dispatchEvent(new CustomEvent("filledpdfready"));
+    // Also hand it to the standalone PDF Editor page (separate browser tab)
+    // via IndexedDB + BroadcastChannel, since window globals don't cross tabs.
+    void saveLastFilledToIdb(blob, filename);
 
     if (mode === "preview" && previewWin) {
       previewWin.location.href = url;
@@ -989,6 +1290,7 @@ function bindEvents() {
   $("#previewBtn").addEventListener("click", () => generatePdf("preview"));
 
   $("#clearBtn").addEventListener("click", () => {
+    if (requireBuiltinTemplate("Clear all")) return;
     if (!Object.keys(collectValues()).length || confirm("Clear all entered data?")) {
       for (const input of document.querySelectorAll("[data-field]")) {
         input.value = "";
@@ -1003,12 +1305,14 @@ function bindEvents() {
   });
 
   $("#demoBtn").addEventListener("click", () => {
+    if (requireBuiltinTemplate("Demo data")) return;
     applyValues({ ...DEMO });
     setStatus("warn", "Demo (fake) data filled in — use it to check the PDF mapping, then Clear all before real use.");
     toast("Demo data applied.");
   });
 
   $("#exportJsonBtn").addEventListener("click", () => {
+    if (requireBuiltinTemplate("Save JSON")) return;
     const values = collectValues();
     const blob = new Blob([JSON.stringify({ values }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -1019,10 +1323,146 @@ function bindEvents() {
     toast("Saved form-data.json");
   });
 
+  /* ---------- Form Filler / PDF Editor tabs ---------- */
+  const showAppView = (name) => {
+    const editor = name === "editor";
+    if (editor && !$("#viewEditor")) return; // editor is a separate page now
+    document.body.classList.toggle("editor-mode", editor);
+    $("#viewFiller").hidden = editor;
+    $("#viewEditor").hidden = !editor;
+    $("#fillerActionbar").hidden = editor;
+    const pw = $("#progressWrap");
+    if (pw) pw.hidden = editor;
+    for (const [btn, isThis] of [[$("#tabFiller"), !editor], [$("#tabEditor"), editor]]) {
+      if (!btn) continue;
+      btn.classList.toggle("is-on", isThis);
+      btn.setAttribute("aria-selected", String(isThis));
+    }
+    window.scrollTo({ top: 0 });
+  };
+  $("#tabFiller")?.addEventListener("click", () => showAppView("filler"));
+  // #tabEditor is an <a> to the standalone /editor.html page. When the form
+  // has data filled in, clicking it first generates the filled PDF, stores
+  // it for the editor tab, and opens the editor with that PDF loaded and
+  // ready to edit. With an empty form it just opens a blank editor.
+  const tabEditorEl = $("#tabEditor");
+  if (tabEditorEl && tabEditorEl.tagName === "BUTTON") {
+    tabEditorEl.addEventListener("click", () => showAppView("editor"));
+  }
+  tabEditorEl?.addEventListener("click", async (e) => {
+    const values = customTemplate ? collectCustomValues() : collectValues();
+    if (!Object.keys(values).length) return; // nothing filled: default new-tab open
+    const problems = customTemplate ? validateCustomValues() : validateAll();
+    if (problems.length) {
+      e.preventDefault();
+      setStatus("error", `Please fix ${problems.length} field${problems.length === 1 ? "" : "s"} before opening in the PDF Editor: ${problems.slice(0, 3).join(" ")}${problems.length > 3 ? " …" : ""}`);
+      toast("Please fix the highlighted fields first.", true);
+      return;
+    }
+    e.preventDefault();
+    // Open the tab synchronously (popup blockers dislike async opens),
+    // show a placeholder, then point it at the editor once the filled
+    // PDF has been generated and stored.
+    const editorWin = window.open("", "_blank");
+    if (editorWin) editorWin.document.write("<p style='font-family:sans-serif'>Generating your filled PDF for the editor…</p>");
+    try {
+      let blob, filename;
+      if (customTemplate) {
+        const form = new FormData();
+        form.append("file", customTemplate.blob, customTemplate.name);
+        form.append("operations", JSON.stringify({ fields: values }));
+        const res = await fetch("/api/editor/apply", { method: "POST", body: form });
+        if (!res.ok) {
+          let detail = `Server error (${res.status})`;
+          try { detail = (await res.json()).detail || detail; } catch (_) {}
+          throw new Error(detail);
+        }
+        blob = await res.blob();
+        filename = `${customTemplate.name.replace(/\.pdf$/i, "")}_filled.pdf`;
+      } else {
+        const res = await fetch("/api/fill", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ values, flatten: $("#flattenToggle").checked }),
+        });
+        if (!res.ok) {
+          let detail = `Server error (${res.status})`;
+          try { detail = (await res.json()).detail || detail; } catch (_) {}
+          throw new Error(detail);
+        }
+        blob = await res.blob();
+        filename = suggestedFilename(values);
+      }
+      window.__lastFilledPdfBlob = blob;
+      window.__lastFilledPdfName = filename;
+      window.dispatchEvent(new CustomEvent("filledpdfready"));
+      await saveLastFilledToIdb(blob, filename);
+      const url = "/editor.html?open=filled";
+      if (editorWin && !editorWin.closed) editorWin.location.href = url;
+      else window.open(url, "_blank");
+      toast("Filled PDF opened in the PDF Editor.");
+    } catch (err) {
+      if (editorWin) editorWin.close();
+      setStatus("error", `Could not generate the PDF for the editor: ${err.message}`);
+      toast("Could not generate the PDF for the editor.", true);
+    }
+  });
+
+  // Retain PDF Editor changes: live via BroadcastChannel while this tab
+  // is open, and on window focus / page load for tabs opened afterwards.
+  try {
+    const handoffBc = new BroadcastChannel("formfiller.lastfilled");
+    handoffBc.onmessage = (e) => { if (e.data === "editor-handoff") checkEditorHandoff(); };
+  } catch (_) { /* ignore */ }
+  window.addEventListener("focus", () => { checkEditorHandoff(); });
+
+  $("#customTemplateInput")?.addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) loadCustomTemplate(file);
+  });
+  $("#backToBuiltinBtn")?.addEventListener("click", exitCustomTemplate);
+
+  // Import values from a previously filled PDF (matching field names).
+  $("#importPdfInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const res = await fetch("/api/editor/inspect", { method: "POST", body: form });
+      if (!res.ok) {
+        let detail = `Server error (${res.status})`;
+        try { detail = (await res.json()).detail || detail; } catch (_) {}
+        throw new Error(detail);
+      }
+      const info = await res.json();
+      const pdfValues = {};
+      let pdfFieldCount = 0;
+      for (const f of info.fields || []) {
+        if (f.kind === "button") continue;
+        const meaningful = f.kind === "checkbox" ? !!f.value : String(f.value ?? "").trim() !== "";
+        if (!meaningful) continue; // don't blank out current entries with the PDF's empty fields
+        pdfFieldCount++;
+        pdfValues[f.name] = f.value;
+      }
+      const applied = applyValuesToCurrentForm(pdfValues);
+      if (!applied) throw new Error("No matching field names were found in that PDF for this form.");
+      const skipped = Math.max(0, pdfFieldCount - applied);
+      setStatus("ok", `Imported ${applied} value(s) from "${file.name}"${skipped ? ` (${skipped} field(s) in that PDF are not in this form)` : ""}. Review them, then download.`);
+      toast(`Imported ${applied} value(s) from PDF.`);
+    } catch (err) {
+      setStatus("error", `Could not import values from that PDF: ${err.message}`);
+      toast("Could not import values from that PDF.", true);
+    }
+  });
+
   $("#importJsonInput").addEventListener("change", async (e) => {
     const file = e.target.files[0];
     e.target.value = "";
     if (!file) return;
+    if (requireBuiltinTemplate("Load JSON")) return;
     try {
       const data = JSON.parse(await file.text());
       const values = data.values || data;
@@ -1050,4 +1490,5 @@ function bindEvents() {
   bindEvents();
   loadDraft();
   updateProgress();
+  checkEditorHandoff();
 })();
