@@ -1396,7 +1396,14 @@ function bindEvents() {
       window.__lastFilledPdfBlob = blob;
       window.__lastFilledPdfName = filename;
       window.dispatchEvent(new CustomEvent("filledpdfready"));
-      await saveLastFilledToIdb(blob, filename);
+      try { editorWin.document.body.innerHTML = "<p style='font-family:sans-serif'>Opening PDF Editor…</p>"; } catch (_) { /* tab closed/blocked */ }
+      // Don't block navigation on the IndexedDB write: it continues in
+      // this (still-open) tab, and the editor polls IDB for several
+      // seconds after loading with ?open=filled.
+      await Promise.race([
+        saveLastFilledToIdb(blob, filename),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
       const url = "/editor.html?open=filled";
       if (editorWin && !editorWin.closed) editorWin.location.href = url;
       else window.open(url, "_blank");

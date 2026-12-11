@@ -44,6 +44,7 @@ import re
 import statistics
 import sys
 import warnings
+from functools import lru_cache
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -121,6 +122,7 @@ def find_font(explicit: str | None) -> Path:
 DEFAULT_FONT_SIZE_PT = 11.0
 
 
+@lru_cache(maxsize=128)
 def _font_at(font_path: Path, px: int):
     # RAQM (HarfBuzz shaping) is needed for correct conjuncts/matras. Some
     # deployment wheels lack it -- fall back to BASIC instead of crashing,
@@ -159,6 +161,25 @@ def _wrap(text: str, font, max_w: float) -> list[str]:
 STAMP_VPAD_PT = 1.5
 
 
+_BBOX_CACHE: dict = {}
+
+
+def _text_bbox(draw, font, s: str):
+    """draw.textbbox((0,0), s, font) memoized by (font px size, text).
+
+    RAQM shaping makes each measurement cost several ms; identical
+    (size, text) pairs recur across size trials and fields.
+    """
+    key = (getattr(font, "size", None), s)
+    hit = _BBOX_CACHE.get(key)
+    if hit is None:
+        hit = draw.textbbox((0, 0), s, font=font)
+        if len(_BBOX_CACHE) > 4096:
+            _BBOX_CACHE.clear()
+        _BBOX_CACHE[key] = hit
+    return hit
+
+
 def stamp_png(text: str, width_pt: float, height_pt: float, align: int,
               font_path: Path, target_pt: float = DEFAULT_FONT_SIZE_PT,
               vpad_pt: float = STAMP_VPAD_PT,
@@ -184,7 +205,7 @@ def stamp_png(text: str, width_pt: float, height_pt: float, align: int,
     max_w = w - 2 * pad
 
     def visual_h(font, s: str) -> int:
-        _l, t, _r, b = draw.textbbox((0, 0), s, font=font)
+        _l, t, _r, b = _text_bbox(draw, font, s)
         return b - t
 
     target_px = max(8, int(round(target_pt * SCALE)))
@@ -280,32 +301,49 @@ def widget_align(doc, widget) -> int:
         return 0
 
 
-def _paper_color(template_page, rect) -> tuple:
+def _paper_color(template_page, rect, cache: dict | None = None) -> tuple:
     """Median background colour just outside a field rect in the template.
 
     The form pages are scans, so their "white" is slightly off-white and
     varies by page/region. Painting the knockout patches (dotted-leader
     removal in stamp_png) with the sampled local paper colour makes the
     patches blend into the scan instead of showing as white rectangles.
+
+    With ``cache`` (page_no -> (w, h, n, samples)), each template page is
+    rendered once at 72 dpi instead of once per field (a clipped render
+    still builds the full page display list internally each time).
     """
     clip = pymupdf.Rect(max(0.0, rect.x0 - 7), max(0.0, rect.y0 - 7),
                         min(template_page.rect.width, rect.x1 + 7),
                         min(template_page.rect.height, rect.y1 + 7))
     if clip.width < 4 or clip.height < 4:
         return (255, 255, 255)
-    pix = template_page.get_pixmap(dpi=72, clip=clip)  # 72 dpi == 1 px per pt
-    w, h, n, samples = pix.width, pix.height, pix.n, pix.samples
+    if cache is not None and template_page.number in cache:
+        w, h, n, samples = cache[template_page.number]
+        x0 = max(0, int(round(clip.x0)))
+        x1 = min(w, int(round(clip.x1)))
+        y0 = max(0, int(round(clip.y0)))
+        y1 = min(h, int(round(clip.y1)))
+    else:
+        pix = template_page.get_pixmap(dpi=72)  # 72 dpi == 1 px per pt, full page
+        w, h, n, samples = pix.width, pix.height, pix.n, pix.samples
+        if cache is not None:
+            cache[template_page.number] = (w, h, n, samples)
+        x0 = max(0, int(round(clip.x0)))
+        x1 = min(w, int(round(clip.x1)))
+        y0 = max(0, int(round(clip.y0)))
+        y1 = min(h, int(round(clip.y1)))
     border = []
 
     def px(x, y):
         i = (y * w + x) * n
         return samples[i:i + 3]
 
-    for x in range(w):
-        for y in (0, 1, h - 2, h - 1):
+    for x in range(x0, x1):
+        for y in (y0, y0 + 1, y1 - 2, y1 - 1):
             border.append(px(x, y))
-    for y in range(h):
-        for x in (0, 1, w - 2, w - 1):
+    for y in range(y0, y1):
+        for x in (x0, x0 + 1, x1 - 2, x1 - 1):
             border.append(px(x, y))
     # The ring often runs along dotted leaders / printed lines, so most of
     # its pixels are ink or ink haloes. Paper is the bright minority/majority
@@ -406,6 +444,7 @@ def build(values: dict, font_path: Path, target_pt: float = DEFAULT_FONT_SIZE_PT
     paper_doc = pymupdf.open(str(PDF_PATH))
 
     stamped, skipped = 0, []
+    paper_cache: dict = {}
     for page_no, page in enumerate(doc):
         for widget in page.widgets():
             name = widget.field_name
@@ -424,7 +463,7 @@ def build(values: dict, font_path: Path, target_pt: float = DEFAULT_FONT_SIZE_PT
             png = stamp_png(str(values[name]), rect.width, rect.height,
                             widget_align(doc, widget), font_path, target_pt,
                             vpad_pt=vpad,
-                            knockout_rgb=_paper_color(paper_doc[page_no], rect))
+                            knockout_rgb=_paper_color(paper_doc[page_no], rect, paper_cache))
             if keep_fields:
                 # Put the stamp in the widget's appearance stream instead of
                 # the page content: the field stays editable, and viewers
